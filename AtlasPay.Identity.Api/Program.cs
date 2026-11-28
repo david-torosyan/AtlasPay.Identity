@@ -6,6 +6,7 @@ using AtlasPay.Identity.Application.Features.Users.Commands.SetUserEnabled;
 using AtlasPay.Identity.Application.Features.Users.Queries.GetUserByCustomerId;
 using AtlasPay.Identity.Application.Features.Users.Queries.GetUserByKeycloakId;
 using AtlasPay.Identity.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -25,6 +26,25 @@ builder.Services.AddJwtAuthentication(builder.Configuration);
 builder.Services.AddApiRateLimiting();
 
 var app = builder.Build();
+
+// Apply any pending EF Core migrations on every startup (retry while the DB is coming up).
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AtlasPay.Identity.Infrastructure.Persistence.IdentityDbContext>();
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            await db.Database.MigrateAsync();
+            break;
+        }
+        catch (Exception ex) when (attempt < 10)
+        {
+            app.Logger.LogWarning(ex, "Identity migration attempt {Attempt} failed; retrying in 5s", attempt);
+            await Task.Delay(TimeSpan.FromSeconds(5));
+        }
+    }
+}
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
