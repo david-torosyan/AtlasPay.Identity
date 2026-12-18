@@ -36,7 +36,7 @@ jobs:
     needs: build
     uses: david-torosyan/AtlasPay.Workflows/.github/workflows/docker-publish.yaml@0d0c51e884517aa90ad94357b788c9ad43a9fec7
     with:
-      dockerfile-location: AtlasPay.Identity/Dockerfile
+      dockerfile-location: AtlasPay.Identity.Api/Dockerfile
       image-name: atlaspay-identity-api
       registry-username: ${{ vars.DOCKERHUB_USERNAME }}
       publish-image: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
