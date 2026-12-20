@@ -51,6 +51,8 @@ public sealed class OutboxPublisherRepository(
                 o."Type",
                 o."Payload"::text AS "Payload",
                 o."LockToken",
+                o."TraceParent",
+                o."TraceState",
                 o."RetryCount"
             """);
 

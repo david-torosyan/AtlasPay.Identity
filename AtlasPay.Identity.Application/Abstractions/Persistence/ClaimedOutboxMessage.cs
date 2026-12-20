@@ -5,4 +5,8 @@ public sealed record ClaimedOutboxMessage(
     string Type,
     string Payload,
     Guid LockToken,
-    int RetryCount);
+    int RetryCount)
+{
+    public string? TraceParent { get; init; }
+    public string? TraceState { get; init; }
+}

@@ -1,4 +1,6 @@
-﻿using AtlasPay.Identity.Application.Abstractions.Identity;
+﻿using AtlasPay.Observability.Tracing;
+using System.Diagnostics;
+using AtlasPay.Identity.Application.Abstractions.Identity;
 using AtlasPay.Identity.Application.Models;
 using Microsoft.Extensions.Options;
 using System.Net.Http.Headers;
@@ -20,99 +22,115 @@ public sealed class KeycloakIdentityProvider(
         string lastName,
         CancellationToken ct)
     {
-        var accessToken = await GetAccessTokenAsync(ct);
-
-        var url = $"{_options.BaseUrl}/admin/realms/{_options.Realm}/users";
-
-        using var request = new HttpRequestMessage(
-            HttpMethod.Post, url);
-
-        request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", accessToken);
-
-        var username = $"atlaspay-reg-{requestId:N}";
-
-        request.Content = JsonContent.Create(new
+        using var span = AtlasPayActivitySource.Source.StartActivity("keycloak.CreateUser");
+        try
         {
-            username,
-            email,
-            firstName,
-            lastName,
-            enabled = true,
-            attributes = new Dictionary<string, string[]>
+            var accessToken = await GetAccessTokenAsync(ct);
+
+            var url = $"{_options.BaseUrl}/admin/realms/{_options.Realm}/users";
+
+            using var request = new HttpRequestMessage(
+                HttpMethod.Post, url);
+
+            request.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", accessToken);
+
+            var username = $"atlaspay-reg-{requestId:N}";
+
+            request.Content = JsonContent.Create(new
             {
-                ["customer_id"] = [customerId.ToString("D")]
+                username,
+                email,
+                firstName,
+                lastName,
+                enabled = true,
+                attributes = new Dictionary<string, string[]>
+                {
+                    ["customer_id"] = [customerId.ToString("D")]
+                }
+            });
+
+            using var response = await httpClient.SendAsync(request, ct);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(
+                    $"Keycloak returned HTTP {(int)response.StatusCode}.");
             }
-        });
 
-        using var response = await httpClient.SendAsync(request, ct);
+            var location = response.Headers.Location
+                ?? throw new InvalidOperationException(
+                    "Keycloak did not return the created user's location.");
 
-        if (!response.IsSuccessStatusCode)
-        {
-            var error = await response.Content.ReadAsStringAsync(ct);
-
-            throw new InvalidOperationException(
-                $"Keycloak returned {(int)response.StatusCode}: {error}");
+            return location.Segments.Last().TrimEnd('/');
         }
-
-        var location = response.Headers.Location
-            ?? throw new InvalidOperationException(
-                "Keycloak did not return the created user's location.");
-
-        return location.Segments.Last().TrimEnd('/');
+        catch (Exception)
+        {
+            span?.SetStatus(ActivityStatusCode.Error);
+            throw;
+        }
     }
 
     public async Task<IdentityUser?> GetUserByRegistrationRequestIdAsync(
     Guid requestId,
     CancellationToken ct)
     {
-        var accessToken = await GetAccessTokenAsync(ct);
-
-        var username = $"atlaspay-reg-{requestId:N}";
-
-        var url =
-            $"{_options.BaseUrl}/admin/realms/{_options.Realm}/users" +
-            $"?username={Uri.EscapeDataString(username)}&exact=true";
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-
-        request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", accessToken);
-
-        using var response = await httpClient.SendAsync(request, ct);
-
-        response.EnsureSuccessStatusCode();
-
-        var users = await response.Content
-            .ReadFromJsonAsync<List<KeycloakUserResponse>>(
-                cancellationToken: ct);
-
-        var user = users?.SingleOrDefault(
-            x => string.Equals(
-                x.Username,
-                username,
-                StringComparison.OrdinalIgnoreCase));
-
-        if (user is null)
-            return null;
-
-        Guid? customerId = null;
-
-        if (user.Attributes?.TryGetValue(
-                "customer_id", out var values) == true &&
-            values.Length == 1 &&
-            Guid.TryParse(values[0], out var parsedCustomerId))
+        using var span = AtlasPayActivitySource.Source.StartActivity("keycloak.GetUserByRegistrationRequestId");
+        try
         {
-            customerId = parsedCustomerId;
-        }
+            var accessToken = await GetAccessTokenAsync(ct);
 
-        return new IdentityUser(
-            user.Id,
-            user.Username,
-            user.Email,
-            user.FirstName,
-            user.LastName,
-            customerId);
+            var username = $"atlaspay-reg-{requestId:N}";
+
+            var url =
+                $"{_options.BaseUrl}/admin/realms/{_options.Realm}/users" +
+                $"?username={Uri.EscapeDataString(username)}&exact=true";
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+
+            request.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", accessToken);
+
+            using var response = await httpClient.SendAsync(request, ct);
+
+            response.EnsureSuccessStatusCode();
+
+            var users = await response.Content
+                .ReadFromJsonAsync<List<KeycloakUserResponse>>(
+                    cancellationToken: ct);
+
+            var user = users?.SingleOrDefault(
+                x => string.Equals(
+                    x.Username,
+                    username,
+                    StringComparison.OrdinalIgnoreCase));
+
+            if (user is null)
+                return null;
+
+            Guid? customerId = null;
+
+            if (user.Attributes?.TryGetValue(
+                    "customer_id", out var values) == true &&
+                values.Length == 1 &&
+                Guid.TryParse(values[0], out var parsedCustomerId))
+            {
+                customerId = parsedCustomerId;
+            }
+
+            return new IdentityUser(
+                user.Id,
+                user.Username,
+                user.Email,
+                user.FirstName,
+                user.LastName,
+                customerId);
+        }
+        catch (Exception)
+        {
+            span?.SetStatus(ActivityStatusCode.Error);
+            throw;
+        }
     }
 
     public async Task SetUserEnabledAsync(
@@ -120,71 +138,98 @@ public sealed class KeycloakIdentityProvider(
         bool enabled,
         CancellationToken ct)
     {
-        var accessToken = await GetAccessTokenAsync(ct);
-
-        var url = $"{_options.BaseUrl}/admin/realms/{_options.Realm}/users/{keycloakUserId}";
-
-        using var request = new HttpRequestMessage(
-            HttpMethod.Put, url);
-
-        request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", accessToken);
-
-        request.Content = JsonContent.Create(new
+        using var span = AtlasPayActivitySource.Source.StartActivity("keycloak.SetUserEnabled");
+        try
         {
-            enabled
-        });
+            var accessToken = await GetAccessTokenAsync(ct);
 
-        using var response = await httpClient.SendAsync(request, ct);
+            var url = $"{_options.BaseUrl}/admin/realms/{_options.Realm}/users/{keycloakUserId}";
 
-        response.EnsureSuccessStatusCode();
+            using var request = new HttpRequestMessage(
+                HttpMethod.Put, url);
+
+            request.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", accessToken);
+
+            request.Content = JsonContent.Create(new
+            {
+                enabled
+            });
+
+            using var response = await httpClient.SendAsync(request, ct);
+
+            response.EnsureSuccessStatusCode();
+        }
+        catch (Exception)
+        {
+            span?.SetStatus(ActivityStatusCode.Error);
+            throw;
+        }
     }
 
     public async Task SendAccountActivationAsync(
         string keycloakUserId,
         CancellationToken ct)
     {
-        var accessToken = await GetAccessTokenAsync(ct);
-
-        var url =
-            $"{_options.BaseUrl}/admin/realms/{_options.Realm}" +
-            $"/users/{keycloakUserId}/execute-actions-email";
-
-        using var request = new HttpRequestMessage(
-            HttpMethod.Put, url);
-
-        request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", accessToken);
-
-        request.Content = JsonContent.Create(new[]
+        using var span = AtlasPayActivitySource.Source.StartActivity("keycloak.SendAccountActivation");
+        try
         {
-            "VERIFY_EMAIL",
-            "UPDATE_PASSWORD"
-        });
+            var accessToken = await GetAccessTokenAsync(ct);
 
-        using var response = await httpClient.SendAsync(request, ct);
+            var url =
+                $"{_options.BaseUrl}/admin/realms/{_options.Realm}" +
+                $"/users/{keycloakUserId}/execute-actions-email";
 
-        response.EnsureSuccessStatusCode();
+            using var request = new HttpRequestMessage(
+                HttpMethod.Put, url);
+
+            request.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", accessToken);
+
+            request.Content = JsonContent.Create(new[]
+            {
+                "VERIFY_EMAIL",
+                "UPDATE_PASSWORD"
+            });
+
+            using var response = await httpClient.SendAsync(request, ct);
+
+            response.EnsureSuccessStatusCode();
+        }
+        catch (Exception)
+        {
+            span?.SetStatus(ActivityStatusCode.Error);
+            throw;
+        }
     }
 
     public async Task RevokeUserSessionsAsync(
     string keycloakUserId,
     CancellationToken ct)
     {
-        var accessToken = await GetAccessTokenAsync(ct);
+        using var span = AtlasPayActivitySource.Source.StartActivity("keycloak.RevokeUserSessions");
+        try
+        {
+            var accessToken = await GetAccessTokenAsync(ct);
 
-        var url =
-            $"{_options.BaseUrl}/admin/realms/{_options.Realm}" +
-            $"/users/{keycloakUserId}/logout";
+            var url =
+                $"{_options.BaseUrl}/admin/realms/{_options.Realm}" +
+                $"/users/{keycloakUserId}/logout";
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+            using var request = new HttpRequestMessage(HttpMethod.Post, url);
 
-        request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", accessToken);
+            request.Headers.Authorization =
+                new AuthenticationHeaderValue("Bearer", accessToken);
 
-        using var response = await httpClient.SendAsync(request, ct);
+            using var response = await httpClient.SendAsync(request, ct);
 
-        response.EnsureSuccessStatusCode();
+            response.EnsureSuccessStatusCode();
+        }
+        catch (Exception)
+        {
+            span?.SetStatus(ActivityStatusCode.Error);
+            throw;
+        }
     }
 
     private async Task<string> GetAccessTokenAsync(

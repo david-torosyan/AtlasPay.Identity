@@ -14,6 +14,8 @@ public sealed class KafkaProducer(
         string payload,
         CancellationToken ct)
     {
+        var headers = new Headers();
+        using var span = MessageTracing.Produce(headers, "kafka.publish");
         var started = Stopwatch.GetTimestamp();
         var outcome = KafkaOutcome.Error;
         try
@@ -23,7 +25,8 @@ public sealed class KafkaProducer(
                 new Message<string, string>
                 {
                     Key = key,
-                    Value = payload
+                    Value = payload,
+                    Headers = headers
                 },
                 ct);
 
@@ -44,6 +47,8 @@ public sealed class KafkaProducer(
         }
         finally
         {
+            if (outcome == KafkaOutcome.Error)
+                span?.SetStatus(ActivityStatusCode.Error);
             metrics.RecordKafka(outcome, Stopwatch.GetElapsedTime(started));
         }
     }

@@ -2,6 +2,15 @@
 
 public sealed class OutboxMessage
 {
+    public string? TraceParent { get; private set; }
+    public string? TraceState { get; private set; }
+
+    public void SetTraceContext(string? parent, string? state)
+    {
+        TraceParent = parent;
+        TraceState = state;
+    }
+
     private OutboxMessage() { } // For EF Core
 
     public Guid Id { get; private set; }

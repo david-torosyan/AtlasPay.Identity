@@ -1,3 +1,5 @@
+using AtlasPay.Observability.Tracing;
+using System.Diagnostics;
 using AtlasPay.Observability.Behaviors;
 using AtlasPay.Observability.Metrics;
 
@@ -13,19 +15,36 @@ internal enum IdentityOperation
 
 internal static class CommandExecution
 {
-    internal static Task<T> ExecuteIdentityAsync<T>(
+    internal static async Task<T> ExecuteIdentityAsync<T>(
         this CommandMetricsBehavior metrics,
         IdentityOperation operation,
         Func<CommandExecutionState, CancellationToken, Task<T>> next,
         CancellationToken ct)
     {
         var state = new CommandExecutionState();
-        return metrics.ExecuteAsync(
-            operation,
-            token => next(state, token),
-            classifyException: state.Classify,
-            classifyResult: result => result is false ? CommandOutcome.Rejected : state.Outcome,
-            ct: ct);
+        using var span = AtlasPayActivitySource.Source.StartActivity($"identity.{operation}");
+        try
+        {
+            var result = await metrics.ExecuteAsync(
+                operation,
+                token => next(state, token),
+                classifyException: state.Classify,
+                classifyResult: result => result is false ? CommandOutcome.Rejected : state.Outcome,
+                ct: ct);
+            var outcome = result is false ? CommandOutcome.Rejected : state.Outcome;
+            span?.SetTag("atlaspay.outcome", outcome.ToString());
+            if (outcome == CommandOutcome.Rejected)
+                span?.SetStatus(ActivityStatusCode.Error);
+            return result;
+        }
+        catch (Exception ex)
+        {
+            var outcome = state.Classify(ex);
+            span?.SetTag("atlaspay.outcome", outcome.ToString());
+            if (outcome != CommandOutcome.Cancelled)
+                span?.SetStatus(ActivityStatusCode.Error);
+            throw;
+        }
     }
 }
 
