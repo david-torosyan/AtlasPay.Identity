@@ -7,6 +7,9 @@ using AtlasPay.Identity.Application.Features.Users.Queries.GetUserByCustomerId;
 using AtlasPay.Identity.Application.Features.Users.Queries.GetUserByKeycloakId;
 using AtlasPay.Identity.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using OpenTelemetry.Exporter;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHealthChecks();
@@ -25,6 +28,24 @@ builder.Services.AddScoped<RevokeUserSessionsHandler>();
 
 builder.Services.AddJwtAuthentication(builder.Configuration);
 builder.Services.AddApiRateLimiting();
+
+builder.Services
+    .AddOpenTelemetry()
+    .ConfigureResource(resource =>
+        resource.AddService("atlaspay-identity-api"))
+    .WithMetrics(metrics =>
+    {
+        metrics.AddAspNetCoreInstrumentation();
+        metrics.AddRuntimeInstrumentation();
+
+        metrics.AddOtlpExporter(options =>
+        {
+            options.Protocol = OtlpExportProtocol.HttpProtobuf;
+
+            options.Endpoint = new Uri(
+                builder.Configuration["Telemetry:MetricsEndpoint"]!);
+        });
+    });
 
 var app = builder.Build();
 

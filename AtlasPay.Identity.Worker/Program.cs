@@ -5,6 +5,9 @@ using AtlasPay.Identity.Worker;
 using AtlasPay.Identity.Worker.Kafka;
 using Confluent.Kafka;
 using Microsoft.EntityFrameworkCore;
+using OpenTelemetry.Exporter;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
 
 var builder = Host.CreateApplicationBuilder(args);
 
@@ -28,5 +31,22 @@ builder.Services.AddSingleton<IProducer<string, string>>(_ =>
 builder.Services.AddSingleton<KafkaProducer>();
 
 builder.Services.AddHostedService<Worker>();
+
+builder.Services
+    .AddOpenTelemetry()
+    .ConfigureResource(resource =>
+        resource.AddService("atlaspay-identity-worker"))
+    .WithMetrics(metrics =>
+    {
+        metrics.AddRuntimeInstrumentation();
+
+        metrics.AddOtlpExporter(options =>
+        {
+            options.Protocol = OtlpExportProtocol.HttpProtobuf;
+
+            options.Endpoint = new Uri(
+                builder.Configuration["Telemetry:MetricsEndpoint"]!);
+        });
+    });
 
 await builder.Build().RunAsync();
