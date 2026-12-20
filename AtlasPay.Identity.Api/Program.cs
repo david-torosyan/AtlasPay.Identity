@@ -1,3 +1,5 @@
+using AtlasPay.Observability;
+using AtlasPay.Observability.Metrics;
 using AtlasPay.Identity.Api.Extensions;
 using AtlasPay.Identity.Application.Features.Users.Commands;
 using AtlasPay.Identity.Application.Features.Users.Commands.RevokeUserSessions;
@@ -29,6 +31,7 @@ builder.Services.AddScoped<RevokeUserSessionsHandler>();
 builder.Services.AddJwtAuthentication(builder.Configuration);
 builder.Services.AddApiRateLimiting();
 
+builder.Services.AddAtlasPayObservability();
 builder.Services
     .AddOpenTelemetry()
     .ConfigureResource(resource =>
@@ -37,6 +40,7 @@ builder.Services
     {
         metrics.AddAspNetCoreInstrumentation();
         metrics.AddRuntimeInstrumentation();
+        metrics.AddMeter(Metrics.MeterName);
 
         metrics.AddOtlpExporter(options =>
         {

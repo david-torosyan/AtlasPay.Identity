@@ -1,3 +1,5 @@
+using AtlasPay.Observability.Metrics;
+using System.Diagnostics;
 using AtlasPay.Identity.Application.Abstractions.Persistence;
 using AtlasPay.Identity.Worker.Kafka;
 using System.Text.Json;
@@ -6,6 +8,7 @@ namespace AtlasPay.Identity.Worker;
 
 public sealed class Worker(
     IServiceScopeFactory scopeFactory,
+    WorkerMetrics metrics,
     KafkaProducer kafkaProducer,
     IConfiguration configuration,
     ILogger<Worker> logger) : BackgroundService
@@ -69,6 +72,11 @@ public sealed class Worker(
         foreach (var message in messages)
         {
             ct.ThrowIfCancellationRequested();
+            if (message.RetryCount > 0)
+                metrics.RecordRetry();
+
+            var started = Stopwatch.GetTimestamp();
+            var outcome = OutboxOutcome.Error;
 
             try
             {
@@ -90,6 +98,7 @@ public sealed class Worker(
                     message.LockToken,
                     ct);
 
+                outcome = marked ? OutboxOutcome.Success : OutboxOutcome.LeaseLost;
                 if (!marked)
                 {
                     logger.LogWarning(
@@ -100,6 +109,7 @@ public sealed class Worker(
             catch (OperationCanceledException)
                 when (ct.IsCancellationRequested)
             {
+                outcome = OutboxOutcome.Cancelled;
                 throw;
             }
             catch (Exception ex)
@@ -116,6 +126,7 @@ public sealed class Worker(
 
                 if (!scheduled)
                 {
+                    outcome = OutboxOutcome.LeaseLost;
                     logger.LogWarning(
                         "Cannot schedule retry: outbox lease lost for {MessageId}",
                         message.Id);
@@ -125,6 +136,10 @@ public sealed class Worker(
                     ex,
                     "Failed to publish outbox message {MessageId}",
                     message.Id);
+            }
+            finally
+            {
+                metrics.RecordOutbox(outcome, Stopwatch.GetElapsedTime(started));
             }
         }
     }

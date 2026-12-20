@@ -1,9 +1,12 @@
-﻿using Confluent.Kafka;
+using AtlasPay.Observability.Metrics;
+using System.Diagnostics;
+using Confluent.Kafka;
 
 namespace AtlasPay.Identity.Worker.Kafka;
 
 public sealed class KafkaProducer(
-    IProducer<string, string> producer)
+    IProducer<string, string> producer,
+    WorkerMetrics metrics)
 {
     public async Task PublishAsync(
         string topic,
@@ -11,21 +14,37 @@ public sealed class KafkaProducer(
         string payload,
         CancellationToken ct)
     {
-        var result = await producer.ProduceAsync(
-            topic,
-            new Message<string, string>
-            {
-                Key = key,
-                Value = payload
-            },
-            ct);
-
-        if (result.Status != PersistenceStatus.Persisted)
+        var started = Stopwatch.GetTimestamp();
+        var outcome = KafkaOutcome.Error;
+        try
         {
-            throw new KafkaException(
-                new Error(
-                    ErrorCode.Local_Fail,
-                    "Kafka did not confirm persistence."));
+            var result = await producer.ProduceAsync(
+                topic,
+                new Message<string, string>
+                {
+                    Key = key,
+                    Value = payload
+                },
+                ct);
+
+            if (result.Status != PersistenceStatus.Persisted)
+            {
+                throw new KafkaException(
+                    new Error(
+                        ErrorCode.Local_Fail,
+                        "Kafka did not confirm persistence."));
+            }
+
+            outcome = KafkaOutcome.Success;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            outcome = KafkaOutcome.Cancelled;
+            throw;
+        }
+        finally
+        {
+            metrics.RecordKafka(outcome, Stopwatch.GetElapsedTime(started));
         }
     }
 }

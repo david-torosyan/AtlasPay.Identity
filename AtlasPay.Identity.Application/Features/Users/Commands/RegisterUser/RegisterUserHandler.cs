@@ -1,4 +1,7 @@
-﻿using AtlasPay.Contracts.Events.Identity;
+using AtlasPay.Identity.Application.Observability;
+using AtlasPay.Observability.Behaviors;
+using AtlasPay.Observability.Metrics;
+using AtlasPay.Contracts.Events.Identity;
 using AtlasPay.Contracts.Events.Identity.V1;
 using AtlasPay.Identity.Application.Abstractions.Identity;
 using AtlasPay.Identity.Application.Abstractions.Persistence;
@@ -9,14 +12,24 @@ using System.Text.Json;
 namespace AtlasPay.Identity.Application.Features.Users.Commands;
 
 public sealed class RegisterUserHandler(
+    CommandMetricsBehavior metrics,
     IIdentityProvider identityProvider,
     IUserRepository userRepository,
     IRegistrationRepository registrationRepository,
     IOutboxRepository outboxRepository,
     IUnitOfWork unitOfWork)
 {
-    public async Task<Guid> HandleAsync(
+    public Task<Guid> HandleAsync(
         RegisterUserCommand command,
+        CancellationToken ct) =>
+        metrics.ExecuteIdentityAsync(
+            IdentityOperation.RegisterUser,
+            (state, token) => ExecuteAsync(command, state, token),
+            ct);
+
+    private async Task<Guid> ExecuteAsync(
+        RegisterUserCommand command,
+        CommandExecutionState state,
         CancellationToken ct)
     {
         var newRegistration = new Registration(
@@ -34,7 +47,7 @@ public sealed class RegisterUserHandler(
             registration.FirstName != newRegistration.FirstName ||
             registration.LastName != newRegistration.LastName)
         {
-            throw new InvalidOperationException(
+            throw state.Reject(
                 "RequestId is already used with different data.");
         }
 
@@ -44,23 +57,24 @@ public sealed class RegisterUserHandler(
                 .GetByKeycloakUserIdAsync(
                     registration.KeycloakUserId!, ct);
 
+            state.Outcome = CommandOutcome.Replayed;
             return existingUser?.Id
                 ?? throw new InvalidOperationException(
                     "Completed registration has no user mapping.");
         }
 
         if (registration.Status == RegistrationStatus.Provisioning)
-            return await RecoverAsync(registration, ct);
+            return await RecoverAsync(state, registration, ct);
 
         if (registration.Status != RegistrationStatus.Pending)
-            throw new InvalidOperationException(
+            throw state.Reject(
                 "Registration cannot be processed.");
 
         var claimed = await registrationRepository
             .TryStartProvisioningAsync(command.RequestId, ct);
 
         if (!claimed)
-            throw new InvalidOperationException(
+            throw state.Reject(
                 "Registration is already being processed.");
 
         var keycloakUserId = await identityProvider.CreateUserAsync(
@@ -72,12 +86,14 @@ public sealed class RegisterUserHandler(
             ct);
 
         return await CompleteRegistrationAsync(
+            state,
             registration.RequestId,
             keycloakUserId,
             ct);
     }
 
     private async Task<Guid> RecoverAsync(
+        CommandExecutionState state,
         Registration registration,
         CancellationToken ct)
     {
@@ -110,12 +126,14 @@ public sealed class RegisterUserHandler(
         }
 
         return await CompleteRegistrationAsync(
+            state,
             registration.RequestId,
             identityUser.Id,
             ct);
     }
 
     private async Task<Guid> CompleteRegistrationAsync(
+        CommandExecutionState state,
         Guid requestId,
         string keycloakUserId,
         CancellationToken ct)
@@ -131,7 +149,7 @@ public sealed class RegisterUserHandler(
                 if (registration.Status == RegistrationStatus.Completed)
                 {
                     if (registration.KeycloakUserId != keycloakUserId)
-                        throw new InvalidOperationException(
+                        throw state.Reject(
                             "Registration has a different Keycloak user.");
 
                     var existingUser = await userRepository
@@ -142,11 +160,12 @@ public sealed class RegisterUserHandler(
                         ?? throw new InvalidOperationException(
                             "Completed registration has no user mapping.");
 
+                    state.Outcome = CommandOutcome.Replayed;
                     return;
                 }
 
                 if (registration.Status != RegistrationStatus.Provisioning)
-                    throw new InvalidOperationException(
+                    throw state.Reject(
                         "Registration is not ready for completion.");
 
                 var user = new User(

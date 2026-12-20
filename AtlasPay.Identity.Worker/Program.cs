@@ -1,3 +1,5 @@
+using AtlasPay.Observability;
+using AtlasPay.Observability.Metrics;
 using AtlasPay.Identity.Application.Abstractions.Persistence;
 using AtlasPay.Identity.Infrastructure.Persistence;
 using AtlasPay.Identity.Infrastructure.Persistence.Repositories;
@@ -32,6 +34,7 @@ builder.Services.AddSingleton<KafkaProducer>();
 
 builder.Services.AddHostedService<Worker>();
 
+builder.Services.AddAtlasPayObservability();
 builder.Services
     .AddOpenTelemetry()
     .ConfigureResource(resource =>
@@ -39,6 +42,7 @@ builder.Services
     .WithMetrics(metrics =>
     {
         metrics.AddRuntimeInstrumentation();
+        metrics.AddMeter(WorkerMetrics.MeterName);
 
         metrics.AddOtlpExporter(options =>
         {
