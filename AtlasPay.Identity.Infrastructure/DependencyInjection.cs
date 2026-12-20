@@ -16,7 +16,7 @@ public static class DependencyInjection
         IConfiguration configuration)
     {
         services.AddDbContext<IdentityDbContext>(options =>
-            options.UseNpgsql(
+            options.EnableSensitiveDataLogging(false).UseNpgsql(
                 configuration.GetConnectionString("IdentityDb")));
 
         services.Configure<KeycloakOptions>(

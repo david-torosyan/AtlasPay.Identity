@@ -12,9 +12,10 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 
 var builder = Host.CreateApplicationBuilder(args);
+builder.Logging.AddAtlasPayLogging();
 
 builder.Services.AddDbContext<IdentityDbContext>(options =>
-    options.UseNpgsql(
+    options.EnableSensitiveDataLogging(false).UseNpgsql(
         builder.Configuration.GetConnectionString("IdentityDb")));
 
 builder.Services.AddScoped<
@@ -28,7 +29,9 @@ builder.Services.AddSingleton<IProducer<string, string>>(_ =>
             builder.Configuration["Kafka:BootstrapServers"],
         Acks = Acks.All,
         EnableIdempotence = true
-    }).Build());
+    })
+    .SetLogHandler(static (_, _) => { }) // Native diagnostics can contain broker details.
+    .Build());
 
 builder.Services.AddSingleton<KafkaProducer>();
 

@@ -14,6 +14,7 @@ using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Logging.AddAtlasPayLogging();
 builder.Services.AddHealthChecks();
 
 builder.Services.AddControllers();
